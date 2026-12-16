@@ -20,6 +20,8 @@ STYLES = {
     # « listing » : très lumineux et chaleureux (chambres, extérieurs)
     "listing": dict(warm=(1.035, 1.0, .955), target=.71, gmin=.5, lift=.22, s=.13, clar=.30, sat=1.22, vib=True, black=0.0, white=.975),
     # « natural » : proche de ce que l'œil voit (pièces à vivre) — noirs conservés, blancs neutres, éclairage modéré
+    # « bright » : lumineux, couleurs renforcées mais naturelles (villa photos 2)
+    "bright": dict(warm=(1.02, 1.0, .975), target=.67, gmin=.58, lift=.17, s=.14, clar=.22, sat=1.15, vib=True, black=.4, white=.97),
     "natural": dict(warm=(1.0, 1.0, 1.0), target=.60, gmin=.74, lift=.09, s=.15, clar=.14, sat=1.07, vib=False, black=.8, white=.955),
 }
 
