@@ -10,8 +10,7 @@ IDS = "539b3502 89ee10b3 4bda34ab bdca77db e51d317f 81b76307 4d322479 219c449d a
 OUT = os.path.join(os.path.dirname(__file__), "../photos-retouchees")
 EXT = {13, 14, 17, 18}
 # eau : (zone x0,y0,x1,y1)
-WATER = {14: (520, 930, 1010, 1100), 17: (200, 840, 1060, 1440), 18: (560, 920, 980, 1080),
-         16: (300, 820, 520, 940), 6: (120, 700, 340, 860), 10: (240, 760, 540, 860)}
+WATER = {14: (520, 930, 1010, 1100), 17: (200, 840, 1060, 1440), 18: (560, 920, 980, 1080)}
 # lampes éteintes : (x, y, rx, ry, type) type 'shade' (abat-jour) ou 'panel' (plafonnier)
 LAMPS = {1: [(189, 878, 28, 24, 'shade'), (628, 812, 16, 20, 'shade')],
          2: [(205, 1320, 66, 66, 'shade'), (130, 945, 26, 20, 'shade')],
@@ -40,30 +39,38 @@ def sky_mask(src):
     m[int(h * .62):] = 0
     return soft(comps(m, h * w * .004), 2.2)
 
-def water_mask(src, box):
+def water_mask(src, box, hull=False):
     H, S, V = hsv_of(src); h, w = H.shape
     x0, y0, x1, y1 = box
     m = (H > 105) & (H < 200) & (S > .05) & (V > .12)
     z = np.zeros_like(m); z[y0:y1, x0:x1] = 1
     m &= z.astype(bool)
     m = cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
-    return soft(comps(m, 400), 2.5)
+    m = comps(m, 400)
+    # bassin plein : on remplit les trous (reflets / fond clair peu saturés) pour qu'aucune plaque ne reste
+    cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    full = np.zeros_like(m)
+    for c in cs:
+        if hull: cv2.fillConvexPoly(full, cv2.convexHull(c), 1)   # bassin convexe : plaques de bord incluses
+        else: cv2.drawContours(full, [c], -1, 1, cv2.FILLED)
+    full = cv2.dilate(full, np.ones((5, 5), np.uint8))
+    return soft(full, 1.6)
+
+def apply_water(a, m):
+    hsv = cv2.cvtColor((a * 255).astype(np.uint8), cv2.COLOR_RGB2HSV_FULL).astype(np.float32)
+    S = hsv[..., 1] / 255; V = hsv[..., 2] / 255
+    # lissage de la chrominance dans le bassin (évite l'effet blocs)
+    S = cv2.GaussianBlur(S, (0, 0), 2.0)
+    S2 = np.clip(S * 1.45 + .12, .36, .80); V2 = np.clip(V ** .80 * 1.08, 0, 1)
+    hsv[..., 0] = hsv[..., 0] * (1 - m) + (183 * 256 / 360) * m
+    hsv[..., 1] = (S * (1 - m) + S2 * m) * 255; hsv[..., 2] = (V * (1 - m) + V2 * m) * 255
+    return cv2.cvtColor(np.clip(hsv, 0, 255).astype(np.uint8), cv2.COLOR_HSV2RGB_FULL).astype(np.float32) / 255
 
 def apply_sky(a, m):
     hsv = cv2.cvtColor((a * 255).astype(np.uint8), cv2.COLOR_RGB2HSV_FULL).astype(np.float32)
     V = hsv[..., 2] / 255; S = hsv[..., 1] / 255
     V2 = np.clip(V ** .80 * 1.03, 0, 1); S2 = np.clip(S * 1.06, 0, 1)
     hsv[..., 2] = (V * (1 - m) + V2 * m) * 255; hsv[..., 1] = (S * (1 - m) + S2 * m) * 255
-    return cv2.cvtColor(np.clip(hsv, 0, 255).astype(np.uint8), cv2.COLOR_HSV2RGB_FULL).astype(np.float32) / 255
-
-def apply_water(a, m):
-    hsv = cv2.cvtColor((a * 255).astype(np.uint8), cv2.COLOR_RGB2HSV_FULL).astype(np.float32)
-    H = hsv[..., 0] * 360 / 256
-    Hn = (H + (183 - H) * .92) % 360 * 256 / 360   # vert -> turquoise
-    S = hsv[..., 1] / 255; V = hsv[..., 2] / 255
-    S2 = np.clip(S * 1.45 + .12, 0, .80); V2 = np.clip(V ** .80 * 1.08, 0, 1)
-    hsv[..., 0] = hsv[..., 0] * (1 - m) + Hn * m
-    hsv[..., 1] = (S * (1 - m) + S2 * m) * 255; hsv[..., 2] = (V * (1 - m) + V2 * m) * 255
     return cv2.cvtColor(np.clip(hsv, 0, 255).astype(np.uint8), cv2.COLOR_HSV2RGB_FULL).astype(np.float32) / 255
 
 def apply_lamps(a, lamps):
@@ -85,7 +92,7 @@ def main():
         src = Image.open(UP + IDS[i - 1] + "-image.jpg").convert("RGB")
         arr = np.asarray(src)
         sm = sky_mask(arr) if i in EXT else None
-        wm = water_mask(arr, WATER[i]) if i in WATER else None
+        wm = water_mask(arr, WATER[i], hull=(i == 17)) if i in WATER else None
         out = listing(src, "ext" if i in EXT else "int", "bright")
         a = np.asarray(out, np.float32) / 255
         if sm is not None: a = apply_sky(a, sm[..., None][..., 0])
