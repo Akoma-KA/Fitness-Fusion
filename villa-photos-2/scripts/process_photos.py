@@ -11,6 +11,7 @@ OUT = os.path.join(os.path.dirname(__file__), "../photos-retouchees")
 EXT = {13, 14, 17, 18}
 # eau : (zone x0,y0,x1,y1)
 WATER = {14: (520, 930, 1010, 1100), 17: (200, 840, 1060, 1440), 18: (560, 920, 980, 1080)}
+WATER_EXTRA = {17: [[(955, 982), (1050, 978), (985, 1100)]]}
 # lampes éteintes : (x, y, rx, ry, type) type 'shade' (abat-jour) ou 'panel' (plafonnier)
 LAMPS = {1: [(189, 878, 28, 24, 'shade'), (628, 812, 16, 20, 'shade')],
          2: [(205, 1320, 66, 66, 'shade'), (130, 945, 26, 20, 'shade')],
@@ -39,7 +40,7 @@ def sky_mask(src):
     m[int(h * .62):] = 0
     return soft(comps(m, h * w * .004), 2.2)
 
-def water_mask(src, box, hull=False):
+def water_mask(src, box, hull=False, extra=()):
     H, S, V = hsv_of(src); h, w = H.shape
     x0, y0, x1, y1 = box
     m = (H > 105) & (H < 200) & (S > .05) & (V > .12)
@@ -53,6 +54,7 @@ def water_mask(src, box, hull=False):
     for c in cs:
         if hull: cv2.fillConvexPoly(full, cv2.convexHull(c), 1)   # bassin convexe : plaques de bord incluses
         else: cv2.drawContours(full, [c], -1, 1, cv2.FILLED)
+    for poly in extra: cv2.fillPoly(full, [np.array(poly, np.int32)], 1)
     full = cv2.dilate(full, np.ones((5, 5), np.uint8))
     return soft(full, 1.6)
 
@@ -92,7 +94,7 @@ def main():
         src = Image.open(UP + IDS[i - 1] + "-image.jpg").convert("RGB")
         arr = np.asarray(src)
         sm = sky_mask(arr) if i in EXT else None
-        wm = water_mask(arr, WATER[i], hull=(i == 17)) if i in WATER else None
+        wm = water_mask(arr, WATER[i], hull=(i == 17), extra=WATER_EXTRA.get(i, ())) if i in WATER else None
         out = listing(src, "ext" if i in EXT else "int", "bright")
         a = np.asarray(out, np.float32) / 255
         if sm is not None: a = apply_sky(a, sm[..., None][..., 0])
